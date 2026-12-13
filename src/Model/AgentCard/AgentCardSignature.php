@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace NeuronCore\A2A\Model\AgentCard;
 
+use NeuronCore\A2A\Support\ProtoJson;
+
 class AgentCardSignature
 {
     /**
@@ -16,6 +18,18 @@ class AgentCardSignature
     ) {
     }
 
+    /**
+     * @param array<string, mixed> $data
+     */
+    public static function fromArray(array $data): self
+    {
+        return new self(
+            protected: ProtoJson::string($data, 'protected') ?? '',
+            signature: ProtoJson::string($data, 'signature') ?? '',
+            header: ProtoJson::value($data, 'header') === null ? null : ProtoJson::map($data, 'header'),
+        );
+    }
+
     public function toArray(): array
     {
         $data = [
@@ -24,7 +38,7 @@ class AgentCardSignature
         ];
 
         if ($this->header !== null) {
-            $data['header'] = $this->header;
+            $data['header'] = ProtoJson::object($this->header);
         }
 
         return $data;

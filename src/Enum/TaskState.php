@@ -6,14 +6,14 @@ namespace NeuronCore\A2A\Enum;
 
 enum TaskState: string
 {
-    case QUEUED = 'queued';
-    case RUNNING = 'running';
-    case INPUT_REQUIRED = 'input-required';
-    case AUTH_REQUIRED = 'auth-required';
-    case COMPLETED = 'completed';
-    case CANCELED = 'canceled';
-    case REJECTED = 'rejected';
-    case FAILED = 'failed';
+    case SUBMITTED = 'TASK_STATE_SUBMITTED';
+    case WORKING = 'TASK_STATE_WORKING';
+    case INPUT_REQUIRED = 'TASK_STATE_INPUT_REQUIRED';
+    case AUTH_REQUIRED = 'TASK_STATE_AUTH_REQUIRED';
+    case COMPLETED = 'TASK_STATE_COMPLETED';
+    case CANCELED = 'TASK_STATE_CANCELED';
+    case REJECTED = 'TASK_STATE_REJECTED';
+    case FAILED = 'TASK_STATE_FAILED';
 
     public function isTerminal(): bool
     {
@@ -23,5 +23,13 @@ enum TaskState: string
             self::REJECTED,
             self::FAILED,
         ], true);
+    }
+
+    /**
+     * The task waits for the client.
+     */
+    public function isInterrupted(): bool
+    {
+        return \in_array($this, [self::INPUT_REQUIRED, self::AUTH_REQUIRED], true);
     }
 }

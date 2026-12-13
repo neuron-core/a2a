@@ -1,6 +1,6 @@
 {
     "name": "neuron-core/a2a",
-    "description": "A2A server.",
+    "description": "A2A server and client.",
     "minimum-stability": "stable",
     "authors": [
         {
@@ -10,17 +10,14 @@
     ],
     "license": "MIT",
     "require": {
-        "php": "^8.1"
+        "php": "^8.2",
+        "psr/log": "^1.0 || ^2.0 || ^3.0"
     },
     "suggest": {
-        "laravel/framework": "^12.0",
-        "neuron-core/neuron-ai": "^2.6"
+        "neuron-core/neuron-ai": "^4.1.9"
     },
     "require-dev": {
-        "ext-pdo": "*",
         "friendsofphp/php-cs-fixer": "^3.75",
-        "laravel/framework": "^12.0",
-        "neuron-core/neuron-ai": "^2.6",
         "phpstan/phpstan": "^2.1",
         "phpunit/phpunit": "^9.0",
         "rector/rector": "^2.0",
@@ -58,9 +55,6 @@
     },
     "config": {
         "sort-packages": true,
-        "allow-plugins": {
-            "php-http/discovery": true
-        },
         "process-timeout": 600
     }
 }

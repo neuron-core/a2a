@@ -4,69 +4,83 @@ declare(strict_types=1);
 
 namespace NeuronCore\A2A\Model\AgentCard;
 
+use NeuronCore\A2A\Support\ProtoJson;
+
 class AgentCard
 {
     /**
+     * @param array<AgentInterface> $supportedInterfaces
+     * @param array<string> $defaultInputModes
+     * @param array<string> $defaultOutputModes
      * @param array<AgentSkill> $skills
-     * @param array<AgentInterface> $additionalInterfaces
-     * @param array<string, mixed>|null $securitySchemes
-     * @param array<array<string, mixed>>|null $security
-     * @param array<AgentExtension> $extensions
+     * @param array<string, array<string, mixed>> $securitySchemes Raw SecurityScheme JSON by scheme name.
+     * @param array<array<string, mixed>> $securityRequirements Raw SecurityRequirement JSON; an empty one means anyone may call.
      * @param array<AgentCardSignature> $signatures
      */
     public function __construct(
-        public string $protocolVersion,
         public string $name,
         public string $description,
-        public string $url,
-        public string $preferredTransport,
+        public array $supportedInterfaces,
         public string $version,
-        public AgentProvider $provider,
-        public array $skills = [],
-        public array $additionalInterfaces = [],
-        public bool $streaming = false,
-        public bool $pushNotifications = false,
-        public bool $stateTransitionHistory = false,
-        public ?array $securitySchemes = null,
-        public ?array $security = null,
-        public array $extensions = [],
+        public AgentCapabilities $capabilities,
+        public array $defaultInputModes,
+        public array $defaultOutputModes,
+        public array $skills,
+        public ?AgentProvider $provider = null,
+        public ?string $documentationUrl = null,
+        public array $securitySchemes = [],
+        public array $securityRequirements = [],
         public array $signatures = [],
+        public ?string $iconUrl = null,
     ) {
     }
 
+    /**
+     * @param array<string, mixed> $data
+     */
+    public static function fromArray(array $data): self
+    {
+        $provider = ProtoJson::map($data, 'provider');
+
+        return new self(
+            name: ProtoJson::string($data, 'name') ?? '',
+            description: ProtoJson::string($data, 'description') ?? '',
+            supportedInterfaces: \array_map(AgentInterface::fromArray(...), ProtoJson::mapList($data, 'supportedInterfaces')),
+            version: ProtoJson::string($data, 'version') ?? '',
+            capabilities: AgentCapabilities::fromArray(ProtoJson::map($data, 'capabilities')),
+            defaultInputModes: ProtoJson::stringList($data, 'defaultInputModes'),
+            defaultOutputModes: ProtoJson::stringList($data, 'defaultOutputModes'),
+            skills: \array_map(AgentSkill::fromArray(...), ProtoJson::mapList($data, 'skills')),
+            provider: $provider === [] ? null : AgentProvider::fromArray($provider),
+            documentationUrl: ProtoJson::string($data, 'documentationUrl'),
+            securitySchemes: \array_map(fn (mixed $scheme): array => ProtoJson::toMap($scheme ?? [], 'securitySchemes'), ProtoJson::map($data, 'securitySchemes')),
+            securityRequirements: ProtoJson::mapList($data, 'securityRequirements'),
+            signatures: \array_map(AgentCardSignature::fromArray(...), ProtoJson::mapList($data, 'signatures')),
+            iconUrl: ProtoJson::string($data, 'iconUrl'),
+        );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
     public function toArray(): array
     {
-        $data = [
-            'protocolVersion' => $this->protocolVersion,
+        return [
             'name' => $this->name,
             'description' => $this->description,
-            'url' => $this->url,
-            'preferredTransport' => $this->preferredTransport,
+            'supportedInterfaces' => \array_values(\array_map(fn (AgentInterface $interface): array => $interface->toArray(), $this->supportedInterfaces)),
             'version' => $this->version,
-            'provider' => $this->provider->toArray(),
-            'skills' => \array_map(fn (AgentSkill $skill): array => $skill->toArray(), $this->skills),
-            'additionalInterfaces' => \array_map(fn (AgentInterface $interface): array => $interface->toArray(), $this->additionalInterfaces),
-            'streaming' => $this->streaming,
-            'pushNotifications' => $this->pushNotifications,
-            'stateTransitionHistory' => $this->stateTransitionHistory,
-        ];
-
-        if ($this->securitySchemes !== null) {
-            $data['securitySchemes'] = $this->securitySchemes;
-        }
-
-        if ($this->security !== null) {
-            $data['security'] = $this->security;
-        }
-
-        if ($this->extensions !== []) {
-            $data['extensions'] = \array_map(fn (AgentExtension $ext): array => $ext->toArray(), $this->extensions);
-        }
-
-        if ($this->signatures !== []) {
-            $data['signatures'] = \array_map(fn (AgentCardSignature $sig): array => $sig->toArray(), $this->signatures);
-        }
-
-        return $data;
+            'capabilities' => $this->capabilities->toArray(),
+            'defaultInputModes' => \array_values($this->defaultInputModes),
+            'defaultOutputModes' => \array_values($this->defaultOutputModes),
+            'skills' => \array_values(\array_map(fn (AgentSkill $skill): array => $skill->toArray(), $this->skills)),
+        ] + ProtoJson::omitDefaults([
+            'provider' => $this->provider?->toArray(),
+            'documentationUrl' => $this->documentationUrl,
+            'securitySchemes' => \array_map(ProtoJson::object(...), $this->securitySchemes),
+            'securityRequirements' => \array_values(\array_map(ProtoJson::object(...), $this->securityRequirements)),
+            'signatures' => \array_values(\array_map(fn (AgentCardSignature $signature): array => $signature->toArray(), $this->signatures)),
+            'iconUrl' => $this->iconUrl,
+        ]);
     }
 }

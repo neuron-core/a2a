@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+use Rector\CodeQuality\Rector\If_\ExplicitNullableObjectInstanceRector;
 use Rector\Config\RectorConfig;
+use Rector\Instanceof_\Rector\Ternary\FlipNegatedTernaryInstanceofRector;
+use Rector\TypeDeclaration\Rector\ArrowFunction\AddArrowFunctionReturnTypeRector;
 use Rector\TypeDeclaration\Rector\ClassMethod\AddReturnTypeDeclarationRector;
 
 return RectorConfig::configure()
@@ -10,19 +13,17 @@ return RectorConfig::configure()
         __DIR__ . '/src',
         __DIR__ . '/tests',
     ])
-    ->withPhpSets(php81: true)
+    ->withPhpSets(php82: true)
     ->withPreparedSets(
         codeQuality: true,
         deadCode: true,
         typeDeclarations: true,
-        earlyReturn: true,
-        strictBooleans: true,
     )
     ->withRules([
         AddReturnTypeDeclarationRector::class
     ])
     ->withSkip([
-        \Rector\DeadCode\Rector\For_\RemoveDeadIfForeachForRector::class => [
-            __DIR__ . '/src/Workflow/WorkflowHandler.php'
-        ],
+        ExplicitNullableObjectInstanceRector::class,
+        FlipNegatedTernaryInstanceofRector::class,
+        AddArrowFunctionReturnTypeRector::class,
     ]);

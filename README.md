@@ -1,487 +1,255 @@
-# A2A PHP Server
+# A2A server for PHP
 
-A framework-agnostic PHP implementation of the **A2A (Agent-to-Agent) Protocol** that enables AI agents to communicate and collaborate across different platforms, frameworks, and organizations.
+Expose an AI agent written in PHP to other agents over the [A2A protocol](https://a2a-protocol.org/latest/specification/) (Agent2Agent), version 1.0.
 
-## Table of Contents
+A2A is how agents talk to each other across applications, companies and vendors. A client agent reads your agent's **card** (what it can do and where to reach it), sends it **messages**, and follows the **tasks** they start, by polling or by streaming. This package implements the server side: the JSON-RPC methods, the task rules, streaming over server-sent events, and the version check. You bring the agent and a place to store tasks.
 
-- [Introduction](#introduction)
-- [Features](#features)
-- [Quick Start](#quick-start)
-  - [Standalone Usage](#standalone-usage)
-  - [Laravel Integration](#laravel-integration)
-- [Core Concepts](#core-concepts)
-- [API Reference](#api-reference)
-- [Advanced Usage](#advanced-usage)
+- Framework-free. Plain PHP 8.2+, and one dependency: `psr/log` (interfaces only).
+- Tested against the official [A2A TCK](https://github.com/a2aproject/a2a-tck) over JSON-RPC: no failures, and all 66 MUST requirements it runs pass (see [Testing against the TCK](#testing-against-the-tck) for the rest). Known deviations from the spec are listed under [Known limits](#known-limits).
+- Laravel apps get a ready-made integration as a skill for AI coding agents (see [Laravel](#laravel)).
 
----
+Upgrading from 1.x? Read [UPGRADE-2.0.md](UPGRADE-2.0.md).
 
-## Introduction
+## Contents
 
-The **A2A (Agent-to-Agent) Protocol** is an open standard that enables seamless communication and collaboration between AI agents. It provides a common language for agents built using diverse frameworks and by different vendors, fostering interoperability and breaking down silos.
+- [Install](#install)
+- [Quick start](#quick-start)
+- [The message handler](#the-message-handler)
+- [Storing tasks](#storing-tasks)
+- [Serving over HTTP](#serving-over-http)
+- [Long work and streaming](#long-work-and-streaming)
+- [Calling other agents](#calling-other-agents)
+- [Errors and logging](#errors-and-logging)
+- [What is supported](#what-is-supported)
+- [Known limits](#known-limits)
+- [Testing against the TCK](#testing-against-the-tck)
 
-**Official Specification:** https://a2a-protocol.org/latest/specification/
+## Install
 
-### What This Library Provides
+```bash
+composer require neuron-core/a2a
+```
 
-- ✅ **Complete A2A Protocol Implementation** - JSON-RPC 2.0 over HTTP
-- ✅ **Multi-Agent Architecture**-Host multiple specialized agents in one application
+## Quick start
 
----
-
-## Features
-
-### Supported A2A Methods
-
-- ✅ `message/send` - Send messages and receive agent responses
-- ✅ `tasks/get` - Retrieve a specific task by ID
-- ✅ `tasks/list` - List tasks with filtering and pagination
-- ✅ `tasks/cancel` - Cancel a running task
-- ✅ `agent/getAuthenticatedExtendedCard` - Get agent capabilities
-
-### Framework Support
-
-- ✅ **Laravel—**Full integration with Artisan commands and routes
-- ✅ **Standalone** - Framework-agnostic HTTP interfaces
-- 🔄 **Other Frameworks—**Easy to add adapters (Symfony, Slim, etc.)
-
----
-
-## Quick Start
-
-### Standalone Usage
-
-#### 1. Create Your Agent Server
-
-You can create your own server class extending `NeuronCore\A2A\A2AServer`. This class provides the main entry point to 
-expose your AI agent to the world. You need to implement two components to create a server:
-
-- Task Repository - Store and retrieve tasks
-- Message Handler - Handle messages and return task results
+An echo agent in one file, served by PHP's built-in server. Save it as `server.php` (the same agent is in [examples/a2a.php](examples/a2a.php)):
 
 ```php
-use NeuronCore\A2A\Server\A2AServer;
-use NeuronCore\A2A\Contract\TaskRepositoryInterface;
+<?php
+
+require __DIR__ . '/vendor/autoload.php';
+
 use NeuronCore\A2A\Contract\MessageHandlerInterface;
+use NeuronCore\A2A\Enum\TaskState;
+use NeuronCore\A2A\Http\A2AHttpHandler;
+use NeuronCore\A2A\Http\HttpRequest;
+use NeuronCore\A2A\Model\AgentCard\AgentCapabilities;
 use NeuronCore\A2A\Model\AgentCard\AgentCard;
+use NeuronCore\A2A\Model\AgentCard\AgentInterface;
+use NeuronCore\A2A\Model\AgentCard\AgentSkill;
+use NeuronCore\A2A\Model\Part\TextPart;
+use NeuronCore\A2A\Repository\InMemoryTaskRepository;
+use NeuronCore\A2A\Server\A2AServer;
+use NeuronCore\A2A\Server\RequestContext;
 
-class MyAIAgent extends A2AServer
+class EchoHandler implements MessageHandlerInterface
 {
-    protected function taskRepository(): TaskRepositoryInterface
+    public function handle(RequestContext $context): iterable
     {
-        return new MyTaskRepository();
-    }
+        $text = $context->message->parts[0] instanceof TextPart ? $context->message->parts[0]->text : '';
 
-    protected function messageHandler(): MessageHandlerInterface
-    {
-        return new MyMessageHandler();
+        yield $context->status(TaskState::WORKING);
+        yield $context->artifact([new TextPart("You said: {$text}")]);
+        yield $context->status(TaskState::COMPLETED);
     }
+}
 
-    protected function agentCard(): AgentCard
-    {
-        return new AgentCard(
-            protocolVersion: '0.3.0',
-            name: 'My AI Agent',
-            description: 'A specialized AI agent for data analysis',
-            url: 'https://example.com/a2a',
-            preferredTransport: 'JSONRPC',
-            version: '1.0.0',
-            provider: new AgentProvider(
-                organization: 'My Company',
-                url: 'https://mycompany.com'
-            ),
-            skills: [
-                new AgentSkill(
-                    id: 'analysis',
-                    name: 'Data Analysis',
-                    description: 'Analyze datasets',
-                    tags: ['data', 'analytics'],
-                    examples: ['Analyze sales data'],
-                    inputModes: ['text/plain'],
-                    outputModes: ['text/plain']
-                )
-            ]
-        );
-    }
+$server = new A2AServer(
+    new AgentCard(
+        name: 'Echo Agent',
+        description: 'Repeats what you say.',
+        supportedInterfaces: [new AgentInterface('http://127.0.0.1:8000')],
+        version: '1.0.0',
+        capabilities: new AgentCapabilities(streaming: true),
+        defaultInputModes: ['text/plain'],
+        defaultOutputModes: ['text/plain'],
+        skills: [new AgentSkill('echo', 'Echo', 'Repeats the text it receives.', ['demo'])],
+    ),
+    new InMemoryTaskRepository(),
+    new EchoHandler(),
+);
+
+(new A2AHttpHandler($server))->handle(HttpRequest::fromGlobals())->send();
+```
+
+Run it and talk to it:
+
+```bash
+php -S 127.0.0.1:8000 server.php
+```
+
+```bash
+curl -s http://127.0.0.1:8000/.well-known/agent-card.json
+```
+
+```bash
+curl -s http://127.0.0.1:8000 -H 'Content-Type: application/json' -H 'A2A-Version: 1.0' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"m-1","role":"ROLE_USER","parts":[{"text":"Hello"}]}}}'
+```
+
+Use `"method":"SendStreamingMessage"` (and `curl -N`) to receive the same updates as server-sent events, one at a time.
+
+`InMemoryTaskRepository` forgets every task when the request ends, so `GetTask`, `ListTasks`, `CancelTask` and `SubscribeToTask` will not find them. A real agent needs a store: see [Storing tasks](#storing-tasks).
+
+## The message handler
+
+The handler is your agent. The server calls it once per message, and the handler yields what happens, in order. The server stores each update and streams it to the client.
+
+```php
+public function handle(RequestContext $context): iterable
+{
+    yield $context->status(TaskState::WORKING, 'Looking it up...');
+
+    $answer = $this->agent->answer($context->message);   // your AI code
+
+    yield $context->artifact([new TextPart($answer)]);
+    yield $context->status(TaskState::COMPLETED);
 }
 ```
 
-#### 2. Implement Task Repository
+- **`$context->message`** is the message the client sent. **`$context->task`** is its task, with the message already in its history: for a follow-up, the history holds every message of this task so far (not those of earlier tasks with the same `contextId`). If your agent keeps memory per conversation, key it by the caller and the `contextId`: the client chooses the `contextId`.
+- **Finish** in a final state (`COMPLETED`, `FAILED`, `REJECTED`, `CANCELED`), or in a state that waits for the client (`INPUT_REQUIRED`, `AUTH_REQUIRED`). The client then answers with a follow-up message that carries the task's id, and the handler runs again.
+- **Answer without a task**: yield one `$context->reply('text')` and nothing else. Only for a message the client sent without a task id (its task is still `SUBMITTED`); on a follow-up the client gets error -32006.
+- **Stream long text** in chunks of one artifact: `$context->artifact([new TextPart($chunk)], artifactId: $id, append: true, lastChunk: $isLast)`, with the same `$id` each time and `append: false` on the first chunk.
+- **Clean up** in a `finally` block: the server stops reading right after a final state, or as soon as the task was canceled.
+
+The doc block of `MessageHandlerInterface` has the complete rules.
+
+## Storing tasks
+
+The server keeps tasks in your store, an implementation of `TaskRepositoryInterface`:
 
 ```php
-use NeuronCore\A2A\Contract\TaskRepositoryInterface;
-use NeuronCore\A2A\Model\Task;
-
-class MyTaskRepository implements TaskRepositoryInterface
-{
-    public function save(Task $task): void
-    {
-        // Save to database, Redis, etc.
-    }
-
-    public function find(string $taskId): ?Task
-    {
-        // Retrieve from storage
-    }
-
-    public function findAll(array $filters = [], ?int $limit = null, ?int $offset = null): array
-    {
-        // Query with filters
-    }
-
-    public function count(array $filters = []): int
-    {
-        // Count tasks
-    }
-
-    public function generateTaskId(): string
-    {
-        return uniqid('task_', true);
-    }
-
-    public function generateContextId(): string
-    {
-        return uniqid('context_', true);
-    }
-}
+public function save(Task $task): bool;
+public function find(string $taskId): ?Task;
+public function list(ListTasksRequest $request): ListTasksResponse;
+public function generateTaskId(): string;
+public function generateContextId(): string;
 ```
 
-#### 3. Implement Message Handler (Your AI Logic)
+- **`save()` never changes a finished task.** If the stored copy is already completed, failed, canceled or rejected, it writes nothing and returns `false`. With several PHP workers, the check and the write must happen together, in a transaction or under a lock.
+- **`list()`** filters by context, state and time, sorts by status time (newest first), and pages with an opaque `pageToken`. `InMemoryTaskRepository` shows the exact behaviour expected.
+- **Each caller sees only its own tasks.** The A2A spec requires it for every task operation. Give your store the caller's identity (and the agent's, if several agents share it), and filter `find()` and `list()` by them.
+- **Store tasks as JSON** with `NeuronCore\A2A\Support\Json`: `Json::encode($task->toArray())`, and read them back with `Task::fromArray(Json::decode($json))`. Plain `json_decode($json, true)` turns an empty `{}` into `[]`, which breaks some fields.
 
-The message handler is responsible for handling incoming messages and returning task results. It's the place where you 
-execute your AI Agent and return the results.
+Examples: the Laravel skill's [database store](resources/boost/skills/a2a-laravel-server/references/task-store.md) (MySQL, MariaDB, PostgreSQL or SQLite; scoped by agent and caller), and, for the locking only, the file store used by the TCK tests, [tests/Tck/FileTaskRepository.php](tests/Tck/FileTaskRepository.php) (not scoped to a caller, and not part of the installed package).
+
+## Serving over HTTP
+
+`A2AHttpHandler` serves the card on GET (at any path that ends in `/.well-known/agent-card.json`) and JSON-RPC on POST. It reads an `HttpRequest` and returns an `HttpResponse`:
+
+- **Plain PHP**: `(new A2AHttpHandler($server))->handle(HttpRequest::fromGlobals())->send();`
+- **A framework**: build `new HttpRequest($method, $path, $headers, $query, $body)` from the framework's request. `$headers` maps each header name to one string: join repeated values with `", "`. Then turn the `HttpResponse` into the framework's response: `status` and `headers`, and a `body` that is either a string or, for streams, an iterable of strings to send and flush one by one. For streams, also turn off `zlib.output_compression` and close PHP's output buffers first, as `HttpResponse::send()` does, or the events arrive all together at the end.
+
+What clients see:
+
+- They must send the header `A2A-Version: 1.0` with every JSON-RPC request. The card is never version-checked.
+- Every JSON-RPC answer has HTTP status 200, errors included.
+- The card is sent with `Cache-Control: public, max-age=3600` and an `ETag`: clients may keep an old card for up to an hour after you change it.
+- A message part that declares a media type missing from the card's `defaultInputModes` (and from every skill's `inputModes`) is refused with error -32005. List every type you accept.
+
+### Authentication
+
+The spec requires every task operation to be authorized. The package does not authenticate callers: put your authentication in front of the POST endpoint only (the card stays public), build the store with the authenticated caller, and declare the scheme in the card with `securitySchemes` and `securityRequirements`. The Laravel skill's [Authentication section](resources/boost/skills/a2a-laravel-server/SKILL.md#authentication) does all of this with Sanctum.
+
+### Laravel
+
+The package ships a skill for AI coding agents, [`a2a-laravel-server`](resources/boost/skills/a2a-laravel-server/SKILL.md). It writes the controller, the routes, a database task store scoped to each caller, authentication, queued work and tests into a Laravel 12 or 13 app.
+
+- With [Laravel Boost](https://laravel.com/docs/boost): run `php artisan boost:install` and select `neuron-core/a2a` when it asks which packages' skills to install.
+- With other agents: `npx skills add neuron-core/a2a`. It installs the skill from the repository's default branch, while Boost installs the copy that matches your installed version.
+- Or read the skill and follow it by hand: it is plain Markdown.
+
+## Long work and streaming
+
+- Every blocking `SendMessage`, and every open stream, holds one PHP worker until the work ends. Plan the number of workers (e.g. PHP-FPM's `pm.max_children`) for the streams you expect.
+- For long work, the handler can hand it to a queue: yield `WORKING`, dispatch a job, and return. The job has no caller, so it reads and saves the task through a store that is not scoped to a caller, and gives each new status a fresh UTC timestamp such as `2026-01-01T12:00:00.000Z`. The Laravel skill's [queued work](resources/boost/skills/a2a-laravel-server/references/queued-work.md) shows a complete job.
+- The server watches the store and sends the client every change the job saves, for about `pollTimeout` seconds (up to 2 more): the 5th argument of `A2AServer`, 300 by default. Then a blocking `SendMessage` answers with the task as it is (still `WORKING`), and a stream ends. The client can call `GetTask` or `SubscribeToTask` later. A `SendMessage` with `returnImmediately: true` does not wait: it answers with the `WORKING` task as soon as the handler ends.
+- While it waits, a stream sends a keep-alive comment at least every 2 seconds, so proxies keep it open. A blocking `SendMessage` sends nothing until it answers: keep `pollTimeout` well below your proxy's read timeout (60 seconds by default on nginx), or raise that timeout. A lower `pollTimeout` also ends streams sooner.
+- Streamed responses carry `X-Accel-Buffering: no`, so nginx does not buffer them. Other proxies and CDNs must not buffer `text/event-stream` either.
+- To stop work that runs elsewhere when a client cancels the task, also implement `CancelableHandlerInterface` on the handler.
+
+## Calling other agents
+
+`A2AClient` calls an A2A 1.0 agent over JSON-RPC, built with this package or not. Read the agent's card, then build the client from it:
 
 ```php
-use NeuronAI\Agent;
-use NeuronAI\Chat\Messages\UserMessage;
-use NeuronCore\A2A\Contract\MessageHandlerInterface;
-use NeuronCore\A2A\Model\Task;
+use NeuronCore\A2A\Client\A2AClient;
+use NeuronCore\A2A\Client\AgentCardReader;
+use NeuronCore\A2A\Enum\Role;
 use NeuronCore\A2A\Model\Message;
 use NeuronCore\A2A\Model\Part\TextPart;
-use NeuronCore\A2A\Model\Artifact;
-use NeuronCore\A2A\Model\TaskStatus;
-use NeuronCore\A2A\Enum\TaskState;
+use NeuronCore\A2A\Model\Request\SendMessageRequest;
 
-class MyMessageHandler implements MessageHandlerInterface
-{
-    public function handle(Task $task, array $messages): Task
-    {
-        $history = array_merge($task->history ?? [], $messages);
+$headers = ['Authorization' => "Bearer {$token}"];
+$card = (new AgentCardReader())->read('https://agent.example.com', $headers);
+$client = A2AClient::fromCard($card, $headers);
 
-        // Extract user message
-        $userText = $this->extractText($messages[0]);
+$request = new SendMessageRequest(new Message(\bin2hex(\random_bytes(16)), Role::USER, [new TextPart('Hello')]));
 
-        $aiResponse = Agent::make()
-            ->setProvider(...)
-            ->chat(new UserMessage($userText))
-            ->getContent();
+$result = $client->sendMessage($request);   // a Task, or a Message when the agent answers without a task
+```
 
-        // Create an agent response
-        $agentMessage = new Message(
-            role: 'agent',
-            parts: [new TextPart($aiResponse)]
-        );
+To receive each update as it happens, stream the message instead of sending it:
 
-        $history[] = $agentMessage;
-
-        // Return a completed task
-        return new Task(
-            id: $task->id,
-            contextId: $task->contextId,
-            status: new TaskStatus(
-                state: TaskState::COMPLETED,
-                message: new TextPart('Task completed')
-            ),
-            history: $history,
-        );
-    }
-
-    protected function extractText(Message $message): string
-    {
-        $text = '';
-        foreach ($message->parts as $part) {
-            if ($part instanceof TextPart) {
-                $text .= $part->text;
-            }
-        }
-        return $text;
-    }
+```php
+foreach ($client->sendStreamingMessage($request) as $update) {
+    // the Task first, then TaskStatusUpdateEvent and TaskArtifactUpdateEvent objects; or a single Message
 }
 ```
 
-#### 4. Use the Server
+- **The card**: `read()` takes the card's URL, or the agent's URL, to which it adds `/.well-known/agent-card.json`. `fromCard()` calls the first interface of the card that speaks JSON-RPC and A2A 1.x, and sends its `tenant`, if it has one, with every request. Without a card: `new A2AClient('https://agent.example.com/a2a', $headers)`.
+- **The other methods**: `getTask($taskId, $historyLength)`, `listTasks(new ListTasksRequest(...))`, `cancelTask($taskId)`, `subscribeToTask($taskId)` (a stream, like `sendStreamingMessage()`) and `getExtendedAgentCard()`.
+- **Headers**: the `$headers` you pass are added to every request: authentication, or `A2A-Extensions`. The client sends `A2A-Version: 1.0` itself.
+- **Errors**: an error the agent answers is thrown as the matching exception of `NeuronCore\A2A\Exception` (e.g. `TaskNotFoundException`), with the agent's message; a code this package does not know becomes an `InternalErrorException`. When the agent cannot be reached, answers an HTTP status other than 200, or answers something that is not valid A2A, you get a `NeuronCore\A2A\Client\TransportException`: its code is the HTTP status, or 0 when no answer arrived, or when the agent then sent nothing for longer than the timeout or the connection was lost.
+- **Streams**: the request is sent when you call the method, so an error before the stream starts is thrown by the call itself; an error during the stream is thrown by the loop. Leaving the loop early closes the connection once the stream is released: a `foreach` over the call itself does this; if you keep the stream in a variable, `unset()` it.
+- **The transport**: by default, `StreamTransport` uses PHP's own HTTP streams, so no extension is needed except `ext-openssl` for https. It ignores the `http_proxy` and `https_proxy` environment variables, does not follow redirects, and gives up after 330 seconds without data: more than the 300 seconds an agent of this package may wait before it answers a blocking `SendMessage`. To change it, pass `new StreamTransport(timeout: 60.0)` to `new AgentCardReader()` and as the 3rd argument of `fromCard()` or `new A2AClient()`. To use another HTTP client (Guzzle, Symfony HttpClient, your framework's), implement `TransportInterface`, one `send()` method, and pass it in the same places: return a stream's body as an iterable of chunks, yielded as they arrive.
 
-```php
-use NeuronCore\A2A\JsonRpc\JsonRpcRequest;
+## Errors and logging
 
-// Create a server instance
-$server = new MyAIAgent();
+- Throw any exception from `NeuronCore\A2A\Exception` (they all extend `A2AException`) before the handler's first update, and the client gets that A2A error.
+- Any other exception before the first update answers a generic "Internal error", so internal details never leak. After the first update, any exception fails the task.
+- Pass a PSR-3 logger as the 4th argument of `A2AServer` to receive unexpected failures: every exception that is not an A2A error, and any exception after the handler's first update. Without one, they go to PHP's error log. An A2A error raised before the first update reaches only the client: one you throw, or -32006 when the handler's first yield is invalid (for example a reply to a follow-up).
 
-// Handle JSON-RPC request
-$request = JsonRpcRequest::fromArray([
-    'jsonrpc' => '2.0',
-    'id' => 1,
-    'method' => 'message/send',
-    'params' => [
-        'messages' => [
-            [
-                'role' => 'user',
-                'parts' => [
-                    ['kind' => 'text', 'text' => 'Hello!']
-                ]
-            ]
-        ]
-    ]
-]);
+## What is supported
 
-$response = $server->handleRequest($request);
-echo json_encode($response->toArray());
-```
+| Method | |
+|---|---|
+| `SendMessage`, `SendStreamingMessage` | yes |
+| `GetTask`, `ListTasks`, `CancelTask` | yes |
+| `SubscribeToTask` | yes |
+| `GetExtendedAgentCard` | partly: with `capabilities.extendedAgentCard` it answers the public card again (the spec requires authentication for it); without it, error -32004 |
+| Push notification methods | no: they answer error -32003 |
 
-**See `examples/a2a.php` for a complete working example.**
+`SendStreamingMessage` and `SubscribeToTask` need `capabilities.streaming: true` in the card; otherwise they answer error -32004.
 
----
+Only the JSON-RPC binding is supported: no gRPC, no HTTP+JSON. Agent card signing is not supported. The same goes for `A2AClient`, which calls every method above except the push notification ones.
 
-### Laravel Integration
+## Known limits
 
-Laravel gets first-class support with Artisan commands, service providers, and routing helpers.
+- **A2A 1.0 only.** A request without `A2A-Version: 1.0` gets error -32009: the spec says such a client speaks 0.3. Clients that still speak 0.3 (some platforms' built-in A2A clients, at the time of writing) cannot use this server.
+- **`returnImmediately` does not interrupt the handler.** A `SendMessage` with `returnImmediately: true` answers as soon as the handler ends, without waiting for queued work, so a handler that queues its work answers at once. A handler that works synchronously still runs to its end first: PHP cannot keep working after it answers. Without `returnImmediately`, a `SendMessage` waits for a final or waiting state for about `pollTimeout` seconds, then answers with the task as it is, while the spec says it must wait for such a state.
+- **A busy handler writes nothing.** Between two yields, a stream sends no keep-alive. A handler that computes for minutes without yielding can be cut by a proxy: yield progress updates, or use a queue.
+- **A worker that dies leaves the task `WORKING`.** If PHP stops in the middle of a task (out of memory, a timeout, a deploy), the task stays `WORKING`, and follow-up messages are refused, until a client cancels it.
 
-#### 1. Register Service Provider
+## Testing against the TCK
 
-In `config/app.php` or `bootstrap/providers.php` based on your project structure:
-
-```php
-'providers' => [
-    // ...
-    NeuronCore\A2A\Laravel\A2AServiceProvider::class,
-],
-```
-
-#### 2. Generate an Agent server
+The package is tested against the [A2A TCK](https://github.com/a2aproject/a2a-tck) (JSON-RPC). The script starts the agent in `tests/Tck` and fails unless the MUST requirements that do not pass (manual checks, requirements the TCK has no test for, and tests it skips) are exactly those listed in `tests/Tck/expected-must-nonpass.txt`. In the current run, 66 MUST requirements pass and none fails. Of the other 49, 7 are manual checks, 17 have no TCK test, and 25 are skipped for features and card settings this setup does not use (push notifications, gRPC, HTTP+JSON, the extended card, streaming turned off, required extensions). A TCK pass is not full conformance: see [Known limits](#known-limits). Prepare a TCK checkout with [uv](https://docs.astral.sh/uv/) as described at the top of `tests/Tck/run.sh`, then:
 
 ```bash
-php artisan make:a2a DataAnalyst
+TCK_DIR=/path/to/a2a-tck tests/Tck/run.sh
 ```
-
-**This generates:**
-- `app/A2A/DataAnalystServer.php` - Main server
-- `app/A2A/DataAnalystTaskRepository.php` - Task storage
-- `app/A2A/DataAnalystMessageHandler.php` - AI logic
-
-You must implement the Task Repository and Message Handler.
-
-#### 4. Register Routes
-
-In `routes/api.php`:
-
-```php
-use NeuronCore\A2A\Laravel\A2A;
-use App\A2A\DataAnalystServer;
-
-A2A::route('/a2a/data-analyst', DataAnalystServer::class)
-    ->middleware(['auth:api']);
-```
-
-**Done!** Your agent is live at:
-- `POST /a2a/data-analyst` - JSON-RPC endpoint
-- `GET /a2a/data-analyst/.well-known/agent-card.json` - Agent card
-
-#### Multiple Agents
-
-Create and register as many agents as needed:
-
-```bash
-php artisan make:a2a DataAnalyst
-php artisan make:a2a Translator
-php artisan make:a2a CodeGenerator
-```
-
-```php
-// routes/api.php
-A2A::route('/a2a/data-analyst', DataAnalystServer::class);
-A2A::route('/a2a/translator', TranslatorServer::class);
-A2A::route('/a2a/code-generator', CodeGeneratorServer::class);
-```
-
-Each agent is completely independent with its own:
-- Task repository
-- Message handler (AI logic)
-- Middleware configuration
-
----
-
-## Core Concepts
-
-### Message Structure
-
-Messages follow the A2A protocol:
-
-```php
-new Message(
-    role: 'user',  // or 'agent'
-    parts: [
-        new TextPart('Hello'),
-        new FilePart($file, 'image/png'),
-        new DataPart(['key' => 'value'], 'application/json')
-    ]
-)
-```
-
-### Agent Card
-
-The agent card is a JSON manifest that describes:
-- Agent identity (name, description, version)
-- Provider information
-- Available skills with examples
-- Input/output formats
-- Authentication requirements
-- Protocol capabilities
-
-### Task Context
-
-Tasks can be grouped by `contextId` for conversation continuity:
-- Multiple tasks can share the same context
-- Use `tasks/list` with `contextId` filter to retrieve related tasks
-- Useful for multi-turn conversations
-
----
-
-## API Reference
-
-### A2AServer Abstract Class
-
-**Abstract Methods:**
-```php
-abstract protected function taskRepository(): TaskRepositoryInterface;
-abstract protected function messageHandler(): MessageHandlerInterface;
-abstract protected function agentCard(): AgentCard;
-```
-
-**Public Methods:**
-```php
-public function handleRequest(JsonRpcRequest $request): JsonRpcResponse|JsonRpcError;
-public function getAgentCard(): array;
-```
-
-### TaskRepositoryInterface
-
-```php
-interface TaskRepositoryInterface
-{
-    public function save(Task $task): void;
-    public function find(string $taskId): ?Task;
-    public function findAll(array $filters = [], ?int $limit = null, ?int $offset = null): array;
-    public function count(array $filters = []): int;
-    public function generateTaskId(): string;
-    public function generateContextId(): string;
-}
-```
-
-### MessageHandlerInterface
-
-```php
-interface MessageHandlerInterface
-{
-    public function handle(Task $task, array $messages): Task;
-}
-```
-
----
-
-## Advanced Usage
-
-### Custom Task Repository
-
-Use Eloquent, Redis, File, or any storage backend:
-
-```php
-class EloquentTaskRepository implements TaskRepositoryInterface
-{
-    public function save(Task $task): void
-    {
-        TaskModel::updateOrCreate(
-            ['id' => $task->id],
-            ['data' => serialize($task)]
-        );
-    }
-
-    public function find(string $taskId): ?Task
-    {
-        $model = TaskModel::find($taskId);
-        return $model ? unserialize($model->data) : null;
-    }
-}
-```
-
-### Authentication & Middleware
-
-Laravel example with custom middleware:
-
-```php
-A2A::route('/a2a/premium-agent', DataAnalystAgent::class)
-    ->middleware(['auth:api']);
-```
-
-### File Attachments
-
-Handle file uploads in messages:
-
-```php
-use NeuronCore\A2A\Model\Part\FilePart;
-use NeuronCore\A2A\Model\File\FileWithBytes;
-use NeuronCore\A2A\Model\File\FileWithUri;
-
-// Embedded file
-$filePart = new FilePart(
-    file: new FileWithBytes(
-        bytes: base64_encode($fileContents),
-        fileName: 'document.pdf',
-        mimeType: 'application/pdf'
-    ),
-    mimeType: 'application/pdf'
-);
-
-// File by URL
-$filePart = new FilePart(
-    file: new FileWithUri(
-        uri: 'https://example.com/file.pdf',
-        fileName: 'document.pdf',
-        mimeType: 'application/pdf'
-    ),
-    mimeType: 'application/pdf'
-);
-```
-
-### Structured Data
-
-Send and receive structured JSON data:
-
-```php
-use NeuronCore\A2A\Model\Part\DataPart;
-
-$dataPart = new DataPart(
-    data: [
-        'results' => [
-            ['name' => 'Alice', 'score' => 95],
-            ['name' => 'Bob', 'score' => 87]
-        ],
-        'total' => 2
-    ],
-    mimeType: 'application/json'
-);
-```
-
----
-
-## Contributing
-
-When contributing to this project:
-- Use modern PHP 8.1+ features
-- Maintain interface-driven design
-- Write minimal, clean code
-- Focus on simplicity and clarity
-
----
 
 ## License
 
-MIT License—See LICENSE file for details
+MIT. See [LICENSE](LICENSE).

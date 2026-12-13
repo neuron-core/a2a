@@ -13,6 +13,7 @@ use NeuronCore\A2A\Model\Request\ListTasksRequest;
 use NeuronCore\A2A\Model\Task;
 use NeuronCore\A2A\Repository\InMemoryTaskRepository;
 use NeuronCore\A2A\Server\RequestContext;
+use NeuronCore\A2A\Tests\Server\Stub\InterleavingTaskRepository;
 use NeuronCore\A2A\Tests\Server\Stub\ScriptedHandler;
 use NeuronCore\A2A\Tests\Server\Stub\ScriptedTaskRepository;
 use NeuronCore\A2A\Tests\Server\Stub\ServerRequests;
@@ -640,6 +641,42 @@ class A2AServerSendMessageTest extends TestCase
         $this->assertNull($storedMeanwhile->status->message);
         $this->assertSame(['m-0', 'm-agent', 'm-2'], \array_column($storedMeanwhile->history, 'messageId'));
         $this->assertSame(-32004, $this->error($secondFollowUp)['code']);
+    }
+
+    public function test_of_two_follow_ups_read_at_the_same_moment_only_the_first_to_claim_the_task_runs(): void
+    {
+        $repository = new InterleavingTaskRepository();
+        $repository->save($this->task(TaskState::INPUT_REQUIRED, statusMessage: 'Which city?'));
+        $handler = new ScriptedHandler(fn (RequestContext $context): \Generator => yield $context->status(TaskState::WORKING));
+        $server = new TestA2AServer($repository, $handler);
+        $otherFollowUp = null;
+        $repository->afterNextFind(function () use ($server, &$otherFollowUp): void {
+            $otherFollowUp = $server->handleRequest($this->request('SendMessage', $this->sendParams(['taskId' => 'task-1', 'messageId' => 'm-3'])));
+        });
+
+        $followUp = $server->handleRequest($this->request('SendMessage', $this->sendParams(['taskId' => 'task-1', 'messageId' => 'm-2'])));
+
+        $this->assertSame('TASK_STATE_WORKING', $this->result($otherFollowUp)['task']['status']['state']);
+        $this->assertSame(-32004, $this->error($followUp)['code']);
+        $this->assertCount(1, $handler->contexts);
+        $this->assertSame(['m-0', 'm-agent', 'm-3'], \array_column($repository->find('task-1')?->toArray()['history'] ?? [], 'messageId'));
+    }
+
+    public function test_a_follow_up_read_before_another_whole_round_does_not_run(): void
+    {
+        $repository = new InterleavingTaskRepository();
+        $repository->save($this->task(TaskState::INPUT_REQUIRED, statusMessage: 'Which city?'));
+        $handler = new ScriptedHandler(fn (RequestContext $context): \Generator => yield $context->status(TaskState::INPUT_REQUIRED, 'How many people?'));
+        $server = new TestA2AServer($repository, $handler);
+        $repository->afterNextFind(function () use ($server): void {
+            $server->handleRequest($this->request('SendMessage', $this->sendParams(['taskId' => 'task-1', 'messageId' => 'm-3'])));
+        });
+
+        $followUp = $server->handleRequest($this->request('SendMessage', $this->sendParams(['taskId' => 'task-1', 'messageId' => 'm-2'])));
+
+        $this->assertSame(-32004, $this->error($followUp)['code']);
+        $this->assertCount(1, $handler->contexts);
+        $this->assertSame(['m-0', 'm-agent', 'm-3'], \array_column($repository->find('task-1')?->toArray()['history'] ?? [], 'messageId'));
     }
 
     /**

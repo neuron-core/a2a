@@ -15,7 +15,7 @@ description: Serves an AI agent from a Laravel application over the A2A protocol
 | `app/A2A/SupportAgent.php` | Builds the agent's server from its card, its handler and the store. | One per agent |
 | `routes/api.php` | Two routes per agent: the card (GET) and the endpoint (POST). | Two lines per agent |
 
-The examples use an agent called "Support". For another agent, rename the classes (`SupportAgent`, `SupportMessageHandler`), the route paths and names (`a2a/support`, `a2a.support`), the store's `'agent' => 'support'` and the card's texts. Do not touch the card's `supportedInterfaces` argument.
+The examples use an agent called "Support". For another agent, rename the classes (`SupportAgent`, `SupportMessageHandler`), the route paths and names (`a2a/support`, `a2a.support`, and the route name that `card()` passes to `route()`), the store's `'agent' => 'support'` and the card's texts. Apart from the route name, leave the card's `supportedInterfaces` argument as it is.
 
 ## Rules to keep
 
@@ -370,7 +370,8 @@ With Sanctum tokens (installed by `php artisan install:api`):
 - A blocking `SendMessage`, and every stream (`SendStreamingMessage`, `SubscribeToTask`), holds one PHP worker until the work ends. Size PHP-FPM's `pm.max_children` for the open streams you expect.
 - When the handler hands the work to a queue and ends in `WORKING`, the server watches the store until the task finishes, for about `pollTimeout` seconds. Then a blocking `SendMessage` answers with the task as it is, and a stream just ends. The client can call `GetTask` or `SubscribeToTask` later.
 - A blocking `SendMessage` sends nothing while it waits, and proxies cut silent connections (nginx after 60 s by default): keep `pollTimeout` well below the proxy's read timeout (the store is read up to 2 seconds apart, so a wait can end up to 2 seconds after `pollTimeout`), or raise that timeout. A lower `pollTimeout` also ends streams sooner. For long work, clients should prefer `SendStreamingMessage`, or poll with `GetTask`.
-- A `SendMessage` with `returnImmediately: true` does not wait for queued work: it answers with the `WORKING` task as soon as the handler ends, and frees the worker. A synchronous handler still runs to its end first.
+- A `SendMessage` with `"configuration": {"returnImmediately": true}` in its `params` does not wait for queued work: it answers with the `WORKING` task as soon as the handler ends, and frees the worker. A synchronous handler still runs to its end first.
 - While the server waits for queued work, streams send a keep-alive line at least every 2 seconds, so proxies keep them open. A handler that works synchronously sends nothing between two yields: yield progress updates, or move long calls to a queue.
+- When a client leaves, a synchronous handler still runs to its end, so its work is saved, and holds the worker meanwhile. A stream stops waiting for queued work within a few seconds. A blocking `SendMessage` cannot tell that its client left, because it writes nothing until it answers: it keeps waiting until the task finishes or `pollTimeout` ends.
 - Streamed responses carry `X-Accel-Buffering: no`, so nginx does not buffer them. Other proxies or CDNs in front of the app must not buffer `text/event-stream`.
 - Locally, `php artisan serve` handles one request at a time: a client that sends a message while a stream is open waits. Start it with more workers: `PHP_CLI_SERVER_WORKERS=4 php artisan serve --no-reload` (not on Windows; use Herd, Sail or PHP-FPM there).

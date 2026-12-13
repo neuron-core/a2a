@@ -45,6 +45,14 @@ class ScriptedTaskRepository implements TaskRepositoryInterface
         return $result;
     }
 
+    /**
+     * Shares the scripted results and the record of save().
+     */
+    public function claim(Task $task, Task $waiting): bool
+    {
+        return $this->save($task);
+    }
+
     public function find(string $taskId): ?Task
     {
         return \array_shift($this->found);

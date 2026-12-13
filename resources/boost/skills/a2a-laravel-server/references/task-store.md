@@ -4,7 +4,8 @@ The server reads and writes tasks through `NeuronCore\A2A\Contract\TaskRepositor
 
 What the contract asks for, and how this store does it:
 
-- **`save()` never changes a finished task.** It returns `false` when the stored copy is already in a final state (e.g. the client canceled it while the agent was still working). The check and the write run in one transaction, with the row locked, because several PHP workers share the table.
+- **`save()` never changes a finished task.** It returns `false` when the stored copy is already in a final state (e.g. the client canceled it while the agent was still working). The check and the write are one `UPDATE ... WHERE state NOT IN (final states)`: the database runs it as one step, so a task that another worker finished meanwhile is never overwritten. No transaction, no lock and no retry are needed.
+- **`claim()` lets only one answer resume a task that waits for the client.** When the client answers a task in `INPUT_REQUIRED` or `AUTH_REQUIRED`, the server stores it as `WORKING` with `claim()`. Its `UPDATE` only matches while the row still has the status the server read (same `state` and `sort_key`), so of two answers sent at the same moment only one runs the agent, and the other gets error -32004.
 - **Each caller only sees its own tasks, of the agent it calls.** The constructor takes the scope, e.g. `['agent' => 'support', 'owner' => '42']`. `find()`, `list()` and `save()` only touch tasks that match it, and a new task is stored with it. An empty scope sees every task: only queued jobs use it, to update the task they were given.
 - **`list()` filters, sorts newest first and pages.** `sort_key` holds the status time in UTC (fixed width, so text order is time order) followed by the task id. The page token is the `sort_key` of the last task returned, so tasks saved in the meantime never shift the next page.
 - **The task is stored as JSON text, not in a `json` column.** `Json::encode()` and `Json::decode()` keep it lossless (an empty `{}` stays an object). A `json` column may rewrite numbers and key order.
@@ -79,28 +80,33 @@ class DatabaseTaskRepository implements TaskRepositoryInterface
      */
     public function save(Task $task): bool
     {
-        return DB::transaction(function () use ($task): bool {
-            $stored = $this->lockedRow($task->id);
-
-            if ($stored !== null && TaskState::from($stored->state)->isTerminal()) {
-                return false;
-            }
-
-            $row = [
-                'context_id' => $task->contextId,
-                'state' => $task->status->state->value,
-                'sort_key' => $this->sortKey($task),
-                'payload' => Json::encode($task->toArray()),
-            ];
-
-            if ($stored === null) {
-                DB::table('a2a_tasks')->insert(['id' => $task->id] + $this->scope + $row);
-            } else {
-                DB::table('a2a_tasks')->where('id', $task->id)->update($row);
-            }
+        if ($this->storedState($task->id) === null) {
+            DB::table('a2a_tasks')->insert(['id' => $task->id] + $this->scope + $this->row($task));
 
             return true;
-        }, attempts: 3);
+        }
+
+        $updated = DB::table('a2a_tasks')
+            ->where('id', $task->id)
+            ->whereNotIn('state', collect(TaskState::cases())->filter->isTerminal()->pluck('value'))
+            ->update($this->row($task));
+
+        // MySQL and MariaDB count the rows a statement changed, not the ones it matched: saving an unchanged
+        // task updates 0 rows there.
+        return $updated > 0 || ! TaskState::from($this->storedState($task->id))->isTerminal();
+    }
+
+    /**
+     * A claim always moves the task from a waiting state to WORKING, so the row changes and the count of
+     * updated rows is exact on every database.
+     */
+    public function claim(Task $task, Task $waiting): bool
+    {
+        return DB::table('a2a_tasks')
+            ->where('id', $task->id)
+            ->where('state', $waiting->status->state->value)
+            ->where('sort_key', $this->sortKey($waiting))
+            ->update($this->row($task)) > 0;
     }
 
     public function find(string $taskId): ?Task
@@ -151,20 +157,27 @@ class DatabaseTaskRepository implements TaskRepositoryInterface
         return DB::table('a2a_tasks')->where($this->scope);
     }
 
-    /**
-     * Only an existing row is locked: on MySQL, locking a row that does not exist yet locks the gap
-     * where it would go, and two new tasks in the same gap then deadlock.
-     */
-    protected function lockedRow(string $taskId): ?object
+    protected function storedState(string $taskId): ?string
     {
-        $query = $this->visibleTasks()->where('id', $taskId);
+        return $this->visibleTasks()->where('id', $taskId)->value('state');
+    }
 
-        return $query->exists() ? $query->lockForUpdate()->first() : null;
+    /**
+     * @return array<string, string>
+     */
+    protected function row(Task $task): array
+    {
+        return [
+            'context_id' => $task->contextId,
+            'state' => $task->status->state->value,
+            'sort_key' => $this->sortKey($task),
+            'payload' => Json::encode($task->toArray()),
+        ];
     }
 
     protected function sortKey(Task $task): string
     {
-        return $this->utc($task->status->timestamp ?? '@0').' '.$task->id;
+        return $this->utc($task->status->timestamp ?: '@0').' '.$task->id;
     }
 
     protected function utc(string $timestamp): string
@@ -190,7 +203,8 @@ class DatabaseTaskRepository implements TaskRepositoryInterface
 
 ## Notes
 
-- **SQLite** (Laravel's default database) has no row locks, and Laravel opens its transactions as `DEFERRED`: two workers saving at once then fail with "database is locked" instead of waiting. With PHP 8.4 or newer and `laravel/framework` 12.26 or newer, set `'transaction_mode' => 'IMMEDIATE'` on the `sqlite` connection in `config/database.php` (add the key if your config file is older and lacks it), so a writer waits for the lock. Older versions ignore that key: there, and for many concurrent streams anyway, use MySQL, MariaDB or PostgreSQL.
-- **MySQL and MariaDB** compare text ignoring letter case and trailing spaces by default. With numeric user ids or UUIDs as owners this does not matter. If owners are other strings, pass them in one canonical form (e.g. lowercase, trimmed).
+- **Don't call `save()` inside `DB::transaction()`**, e.g. around a queued job's work: until it commits, other workers don't see the update and the row stays locked, so progress is hidden and `CancelTask` waits.
+- **SQLite** (Laravel's default database) works: each write is a single statement, and a writer waits for the database lock (60 seconds by default). Don't set the connection's `busy_timeout` to 0. Laravel's `database` queue (the default `QUEUE_CONNECTION`) is different: it reserves each job in a transaction, which on SQLite fails with "database is locked" while web workers save tasks, instead of waiting. With PHP 8.4 or newer and `laravel/framework` 12.26 or newer, set `'transaction_mode' => 'IMMEDIATE'` on the `sqlite` connection in `config/database.php`. Older versions ignore that key: there, use another queue connection (e.g. `redis`). For many concurrent streams, use MySQL, MariaDB or PostgreSQL.
+- **MySQL and MariaDB** compare text ignoring letter case, accents and trailing spaces by default. With numeric user ids or UUIDs as owners this does not matter. If owners are other strings, pass them in one canonical form (e.g. lowercase, trimmed).
 - The server validates `pageSize` (1 to 100, default 50) and trims history and artifacts before it answers: the store returns whole tasks.
 - Old tasks are never deleted. To prune them, delete rows by `sort_key` (it starts with the status time), e.g. from a scheduled command.

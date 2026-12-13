@@ -18,6 +18,14 @@ interface TaskRepositoryInterface
      */
     public function save(Task $task): bool;
 
+    /**
+     * Persists the task a follow-up message resumes, now WORKING, only if the stored copy still has the status
+     * of $waiting, the copy the follow-up was read from: same state and same timestamp. Returns false, without
+     * writing, otherwise: another follow-up claimed the task first, or it changed or finished meanwhile.
+     * When several workers share the store, the check and the write must happen atomically.
+     */
+    public function claim(Task $task, Task $waiting): bool;
+
     public function find(string $taskId): ?Task;
 
     /**

@@ -47,6 +47,47 @@ class InMemoryTaskRepositoryTest extends TestCase
         $this->assertSame(TaskState::CANCELED, $this->repository->find('task-1')?->status->state);
     }
 
+    public function test_a_task_still_waiting_as_it_was_read_is_claimed(): void
+    {
+        $waiting = $this->task('task-1', TaskState::INPUT_REQUIRED, '2026-12-10T12:00:00.000Z');
+        $this->repository->save($waiting);
+
+        $this->assertTrue($this->repository->claim($this->task('task-1', TaskState::WORKING, '2026-12-10T12:00:01.000Z'), $waiting));
+        $this->assertSame(TaskState::WORKING, $this->repository->find('task-1')?->status->state);
+    }
+
+    /**
+     * @dataProvider changesSinceTheRead
+     */
+    public function test_a_task_that_changed_since_it_was_read_is_not_claimed(TaskState $state, string $timestamp): void
+    {
+        $waiting = $this->task('task-1', TaskState::INPUT_REQUIRED, '2026-12-10T12:00:00.000Z');
+        $this->repository->save($this->task('task-1', $state, $timestamp));
+
+        $this->assertFalse($this->repository->claim($this->task('task-1', TaskState::WORKING, '2026-12-10T12:00:03.000Z'), $waiting));
+        $this->assertSame($timestamp, $this->repository->find('task-1')?->status->timestamp);
+    }
+
+    /**
+     * @return array<string, array{TaskState, string}>
+     */
+    public static function changesSinceTheRead(): array
+    {
+        return [
+            'claimed by another follow-up' => [TaskState::WORKING, '2026-12-10T12:00:01.000Z'],
+            'waiting again after another round' => [TaskState::INPUT_REQUIRED, '2026-12-10T12:00:02.000Z'],
+            'canceled' => [TaskState::CANCELED, '2026-12-10T12:00:01.000Z'],
+        ];
+    }
+
+    public function test_an_unknown_task_is_not_claimed(): void
+    {
+        $waiting = $this->task('task-1', TaskState::INPUT_REQUIRED);
+
+        $this->assertFalse($this->repository->claim($this->task('task-1'), $waiting));
+        $this->assertNull($this->repository->find('task-1'));
+    }
+
     public function test_lists_the_newest_status_first_then_by_id(): void
     {
         $this->saveTasks([

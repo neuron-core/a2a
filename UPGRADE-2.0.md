@@ -101,15 +101,17 @@ public function count(array $filters = []): int;
 
 // 2.0
 public function save(Task $task): bool;
+public function claim(Task $task, Task $waiting): bool;
 public function list(ListTasksRequest $request): ListTasksResponse;
 ```
 
-- `save()` must refuse to change a task that is already finished (completed, failed, canceled or rejected) and return `false`. When several PHP workers share the store, the check and the write must happen together (a transaction or a lock).
+- `save()` must refuse to change a task that is already finished (completed, failed, canceled or rejected) and return `false`. When several PHP workers share the store, the check and the write must happen together (one conditional `UPDATE`, or a transaction that locks the row).
+- `claim()` is new. The server calls it to store a task the client answered, now `WORKING`. Write the task only if the stored copy still has the status of `$waiting`, the copy the server read (same state and same timestamp), and return `false` otherwise, so that of two answers sent at the same moment only one runs the handler. With several PHP workers, check and write together, as in `save()`.
 - `list()` replaces `findAll()` and `count()`. It filters by context, state and time, sorts by status time (newest first), and pages with an opaque `pageToken` instead of an offset. It refuses an unreadable `pageToken` by throwing `InvalidParamsException`.
 - `find()`, `generateTaskId()` and `generateContextId()` did not change.
 - Store a task as `Json::encode($task->toArray())` and read it back with `Task::fromArray(Json::decode($json))`, with `NeuronCore\A2A\Support\Json`. Do not use `serialize()`, nor plain `json_decode($json, true)`: it turns an empty `{}` into `[]`.
 - **Tasks stored by 1.x cannot be read by 2.0**, whether serialized or saved as JSON: the states, the parts and `TaskStatus` changed. Empty the task table, or move it aside, before you deploy 2.0. Until you do, `GetTask` and `ListTasks` on old tasks answer -32603.
-- The A2A spec requires each caller to see only its own tasks. Scope your store to the caller (see `InMemoryTaskRepository` for the rest of the contract, and the Laravel skill for a database store that does both).
+- The A2A spec requires each caller to see only its own tasks. Scope your store to the caller (see `InMemoryTaskRepository` for the rest of the contract, and the Laravel and Symfony skills for a database store that does both).
 
 ## HTTP
 

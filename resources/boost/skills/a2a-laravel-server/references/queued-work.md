@@ -114,9 +114,9 @@ class AnswerSupportQuestion implements ShouldQueue
 
 ## Rules for the job
 
-- **Give every new status a fresh timestamp**, in the format above. `ListTasks` sorts by it, and the server notices a new status by its state, time or message.
+- **Give every new status a fresh timestamp**, in the format above, to the millisecond. `ListTasks` sorts by it, the server notices a new status by its state, time or message, and it tells a new question from the one a late answer read by its time: a status saved without a timestamp, or with whole seconds, can let a late answer resume the task twice.
 - **A new or changed artifact reaches the client whole**: the server compares artifacts by id. Give each new artifact its own id.
 - **Check for cancellation between long steps**: read the task again and stop if `$task->status->state->isTerminal()`. Saving a canceled task is refused anyway, so nothing breaks when the check is skipped.
+- **Canceling does not interrupt a running job**: the queue cannot stop it, so the job checks between steps, and its last save is refused. Implement `NeuronCore\A2A\Contract\CancelableHandlerInterface` on the handler only to stop work that something else can stop (e.g. a job on an external service): its `cancel(Task $task)` runs after the task was stored as `CANCELED`.
 - **To wait for the client**, save `INPUT_REQUIRED` with a message that says what is missing. The client's follow-up message reaches the handler again, with `$context->task` holding the history.
-- **To stop the job when the client cancels**, also implement `NeuronCore\A2A\Contract\CancelableHandlerInterface` on the handler. Its `cancel(Task $task)` runs after the task was stored as `CANCELED`.
 - **A lost job leaves the task `WORKING`**: if the queue worker is down, the queue is cleared or the worker dies before `failed()` runs, nothing finishes the task, and follow-ups are refused until a client cancels it. Monitor the queue; a scheduled command can mark tasks that stayed `WORKING` longer than the job's timeout as `FAILED`, through `new DatabaseTaskRepository([])`.

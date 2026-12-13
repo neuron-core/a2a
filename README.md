@@ -6,7 +6,7 @@ A2A is how agents talk to each other across applications, companies and vendors.
 
 - Framework-free. Plain PHP 8.2+, and one dependency: `psr/log` (interfaces only).
 - Tested against the official [A2A TCK](https://github.com/a2aproject/a2a-tck) over JSON-RPC: no failures, and all 66 MUST requirements it runs pass (see [Testing against the TCK](#testing-against-the-tck) for the rest). Known deviations from the spec are listed under [Known limits](#known-limits).
-- Laravel apps get a ready-made integration as a skill for AI coding agents (see [Laravel](#laravel)).
+- Laravel and Symfony apps get a ready-made integration as a skill for AI coding agents (see [Laravel](#laravel) and [Symfony](#symfony)).
 
 Upgrading from 1.x? Read [UPGRADE-2.0.md](UPGRADE-2.0.md).
 
@@ -131,18 +131,20 @@ The server keeps tasks in your store, an implementation of `TaskRepositoryInterf
 
 ```php
 public function save(Task $task): bool;
+public function claim(Task $task, Task $waiting): bool;
 public function find(string $taskId): ?Task;
 public function list(ListTasksRequest $request): ListTasksResponse;
 public function generateTaskId(): string;
 public function generateContextId(): string;
 ```
 
-- **`save()` never changes a finished task.** If the stored copy is already completed, failed, canceled or rejected, it writes nothing and returns `false`. With several PHP workers, the check and the write must happen together, in a transaction or under a lock.
+- **`save()` never changes a finished task.** If the stored copy is already completed, failed, canceled or rejected, it writes nothing and returns `false`. With several PHP workers, the check and the write must happen together: in one conditional `UPDATE`, or in a transaction that locks the row.
+- **`claim()` lets only one answer resume a waiting task.** When the client answers a task in `INPUT_REQUIRED` or `AUTH_REQUIRED`, the server stores it as `WORKING` with `claim()`, passing the copy it read as `$waiting`. Write it only if the stored task still has that status, same state and same timestamp, and return `false` otherwise: of two answers sent at the same moment, only one runs the handler, and the other gets error -32004. The check and the write must happen together, as in `save()`.
 - **`list()`** filters by context, state and time, sorts by status time (newest first), and pages with an opaque `pageToken`. `InMemoryTaskRepository` shows the exact behaviour expected.
 - **Each caller sees only its own tasks.** The A2A spec requires it for every task operation. Give your store the caller's identity (and the agent's, if several agents share it), and filter `find()` and `list()` by them.
 - **Store tasks as JSON** with `NeuronCore\A2A\Support\Json`: `Json::encode($task->toArray())`, and read them back with `Task::fromArray(Json::decode($json))`. Plain `json_decode($json, true)` turns an empty `{}` into `[]`, which breaks some fields.
 
-Examples: the Laravel skill's [database store](resources/boost/skills/a2a-laravel-server/references/task-store.md) (MySQL, MariaDB, PostgreSQL or SQLite; scoped by agent and caller), and, for the locking only, the file store used by the TCK tests, [tests/Tck/FileTaskRepository.php](tests/Tck/FileTaskRepository.php) (not scoped to a caller, and not part of the installed package).
+Examples: the database stores of the [Laravel skill](resources/boost/skills/a2a-laravel-server/references/task-store.md) and the [Symfony skill](resources/mate/skills/a2a-symfony-server/references/task-store.md) (MySQL, MariaDB, PostgreSQL or SQLite; scoped by agent and caller), and, for the locking only, the file store used by the TCK tests, [tests/Tck/FileTaskRepository.php](tests/Tck/FileTaskRepository.php) (not scoped to a caller, and not part of the installed package).
 
 ## Serving over HTTP
 
@@ -160,20 +162,30 @@ What clients see:
 
 ### Authentication
 
-The spec requires every task operation to be authorized. The package does not authenticate callers: put your authentication in front of the POST endpoint only (the card stays public), build the store with the authenticated caller, and declare the scheme in the card with `securitySchemes` and `securityRequirements`. The Laravel skill's [Authentication section](resources/boost/skills/a2a-laravel-server/SKILL.md#authentication) does all of this with Sanctum.
+The spec requires every task operation to be authorized. The package does not authenticate callers: put your authentication in front of the POST endpoint only (the card stays public), build the store with the authenticated caller, and declare the scheme in the card with `securitySchemes` and `securityRequirements`. The Authentication sections of the [Laravel skill](resources/boost/skills/a2a-laravel-server/SKILL.md#authentication) (Sanctum) and of the [Symfony skill](resources/mate/skills/a2a-symfony-server/SKILL.md#authentication) (a token per client) do all of this.
 
 ### Laravel
 
 The package ships a skill for AI coding agents, [`a2a-laravel-server`](resources/boost/skills/a2a-laravel-server/SKILL.md). It writes the controller, the routes, a database task store scoped to each caller, authentication, queued work and tests into a Laravel 12 or 13 app.
 
 - With [Laravel Boost](https://laravel.com/docs/boost): run `php artisan boost:install` and select `neuron-core/a2a` when it asks which packages' skills to install.
-- With other agents: `npx skills add neuron-core/a2a`. It installs the skill from the repository's default branch, while Boost installs the copy that matches your installed version.
+- With other agents: `npx skills add neuron-core/a2a --skill a2a-laravel-server`. It installs the skill from the repository's default branch, while Boost installs the copy that matches your installed version.
 - Or read the skill and follow it by hand: it is plain Markdown.
+
+### Symfony
+
+The package ships a skill for AI coding agents, [`a2a-symfony-server`](resources/mate/skills/a2a-symfony-server/SKILL.md). It writes the controller, the routes, a Doctrine task store scoped to each caller, token authentication, queued work with Messenger and tests into a Symfony 7.4 or 8.x app.
+
+- With [Symfony AI Mate](https://symfony.com/doc/current/ai/components/mate.html): run `composer require --dev symfony/ai-mate` and let Composer trust `symfony/ai-mate-composer-plugin` when it asks (or run `composer config allow-plugins.symfony/ai-mate-composer-plugin true`), then `vendor/bin/mate init` and `vendor/bin/mate discover`. The skill is installed as `mate-a2a-symfony-server`, from your installed version, and every later `composer install` or `update` refreshes it. Mate also installs it in Laravel apps that use Mate: hide it there with `vendor/bin/mate skills:disable mate-a2a-symfony-server`.
+- With other agents: `npx skills add neuron-core/a2a --skill a2a-symfony-server`, from the repository's default branch. Use one of the two ways, not both, or the agent gets two copies.
+- Or read the skill and follow it by hand: it is plain Markdown.
+
+Without `--skill`, `npx skills add neuron-core/a2a` asks which skill to install, but installs both when a coding agent runs it, or with `-y`.
 
 ## Long work and streaming
 
 - Every blocking `SendMessage`, and every open stream, holds one PHP worker until the work ends. Plan the number of workers (e.g. PHP-FPM's `pm.max_children`) for the streams you expect.
-- For long work, the handler can hand it to a queue: yield `WORKING`, dispatch a job, and return. The job has no caller, so it reads and saves the task through a store that is not scoped to a caller, and gives each new status a fresh UTC timestamp such as `2026-01-01T12:00:00.000Z`. The Laravel skill's [queued work](resources/boost/skills/a2a-laravel-server/references/queued-work.md) shows a complete job.
+- For long work, the handler can hand it to a queue: yield `WORKING`, dispatch a job, and return. The job has no caller, so it reads and saves the task through a store that is not scoped to a caller, and gives each new status a fresh UTC timestamp to the millisecond, such as `2026-01-01T12:00:00.000Z`: `claim()` tells statuses apart by it. The queued work of the [Laravel skill](resources/boost/skills/a2a-laravel-server/references/queued-work.md) and of the [Symfony skill](resources/mate/skills/a2a-symfony-server/references/queued-work.md) shows a complete job.
 - The server watches the store and sends the client every change the job saves, for about `pollTimeout` seconds (up to 2 more): the 5th argument of `A2AServer`, 300 by default. Then a blocking `SendMessage` answers with the task as it is (still `WORKING`), and a stream ends. The client can call `GetTask` or `SubscribeToTask` later. A `SendMessage` with `returnImmediately: true` does not wait: it answers with the `WORKING` task as soon as the handler ends.
 - While it waits, a stream sends a keep-alive comment at least every 2 seconds, so proxies keep it open. A blocking `SendMessage` sends nothing until it answers: keep `pollTimeout` well below your proxy's read timeout (60 seconds by default on nginx), or raise that timeout. A lower `pollTimeout` also ends streams sooner.
 - Streamed responses carry `X-Accel-Buffering: no`, so nginx does not buffer them. Other proxies and CDNs must not buffer `text/event-stream` either.

@@ -1,3 +1,3 @@
 {
-    "paths": ["./resources/boost/skills"]
+    "paths": ["./resources/boost/skills", "./resources/mate/skills"]
 }

@@ -89,7 +89,7 @@ class MessageOperations
 
         $stored = $this->waitingTask($request->message);
         $resumed = TaskUpdater::withMessage($stored, $request->message);
-        $claimed = $this->claimed($resumed);
+        $claimed = $this->claimed($resumed, $stored);
 
         try {
             return $this->run($request, $resumed, $claimed, acceptsReply: false);
@@ -151,14 +151,15 @@ class MessageOperations
     }
 
     /**
-     * Saving the follow-up as WORKING claims the task: a second follow-up meanwhile gets -32004.
+     * Saving the follow-up as WORKING claims the task, only while it still waits as it was read: of two
+     * follow-ups that read it at the same moment, the second gets -32004.
      */
-    protected function claimed(Task $resumed): Task
+    protected function claimed(Task $resumed, Task $waiting): Task
     {
         $task = TaskUpdater::withStatus($resumed, new TaskStatus(TaskState::WORKING));
 
-        if (!$this->repository->save($task)) {
-            throw new UnsupportedOperationException('The task was finished meanwhile.');
+        if (!$this->repository->claim($task, $waiting)) {
+            throw new UnsupportedOperationException('The task changed meanwhile.');
         }
 
         return $task;

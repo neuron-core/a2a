@@ -24,28 +24,14 @@ class FileTaskRepository extends InMemoryTaskRepository
         }
     }
 
-    /**
-     * The terminal check and the write run under one lock shared by all workers. The file is replaced
-     * through a rename, so a reader never sees half of it.
-     */
     public function save(Task $task): bool
     {
-        $lock = \fopen($this->directory . '/.lock', 'c');
-        \flock($lock, \LOCK_EX);
+        return $this->writeIf($task, fn (): bool => !$this->find($task->id)?->status->state->isTerminal());
+    }
 
-        try {
-            if ($this->find($task->id)?->status->state->isTerminal()) {
-                return false;
-            }
-
-            $file = \tempnam($this->directory, '.saving');
-            \file_put_contents($file, Json::encode($task->toArray()));
-            \rename($file, $this->path($task->id));
-
-            return true;
-        } finally {
-            \fclose($lock);
-        }
+    public function claim(Task $task, Task $waiting): bool
+    {
+        return $this->writeIf($task, fn (): bool => $this->hasStatusOf($waiting));
     }
 
     public function find(string $taskId): ?Task
@@ -65,6 +51,32 @@ class FileTaskRepository extends InMemoryTaskRepository
         }
 
         return parent::list($request);
+    }
+
+    /**
+     * The check and the write run under one lock shared by all workers. The file is replaced through a rename,
+     * so a reader never sees half of it.
+     *
+     * @param \Closure(): bool $check Whether the stored copy may be replaced.
+     */
+    protected function writeIf(Task $task, \Closure $check): bool
+    {
+        $lock = \fopen($this->directory . '/.lock', 'c');
+        \flock($lock, \LOCK_EX);
+
+        try {
+            if (!$check()) {
+                return false;
+            }
+
+            $file = \tempnam($this->directory, '.saving');
+            \file_put_contents($file, Json::encode($task->toArray()));
+            \rename($file, $this->path($task->id));
+
+            return true;
+        } finally {
+            \fclose($lock);
+        }
     }
 
     /**

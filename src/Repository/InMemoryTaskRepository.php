@@ -31,6 +31,17 @@ class InMemoryTaskRepository implements TaskRepositoryInterface
         return true;
     }
 
+    public function claim(Task $task, Task $waiting): bool
+    {
+        if (!$this->hasStatusOf($waiting)) {
+            return false;
+        }
+
+        $this->tasks[$task->id] = $task->toArray();
+
+        return true;
+    }
+
     public function find(string $taskId): ?Task
     {
         return isset($this->tasks[$taskId]) ? Task::fromArray($this->tasks[$taskId]) : null;
@@ -62,6 +73,19 @@ class InMemoryTaskRepository implements TaskRepositoryInterface
     public function generateContextId(): string
     {
         return Uuid::v4();
+    }
+
+    /**
+     * Every step of a task stores a new status with a new timestamp: an unchanged status means nobody claimed,
+     * answered or finished the task since $read was read.
+     */
+    protected function hasStatusOf(Task $read): bool
+    {
+        $stored = $this->find($read->id)?->status;
+
+        return $stored !== null
+            && $stored->state === $read->status->state
+            && $stored->timestamp === $read->status->timestamp;
     }
 
     protected function matches(Task $task, ListTasksRequest $request): bool

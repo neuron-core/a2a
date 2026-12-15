@@ -9,4 +9,5 @@
 /phpstan.neon export-ignore
 /phpunit.xml export-ignore
 /rector.php export-ignore
+/skills.sh.json export-ignore
 /tests export-ignore

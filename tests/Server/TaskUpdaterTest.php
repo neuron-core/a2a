@@ -9,6 +9,7 @@ use NeuronCore\A2A\Enum\TaskState;
 use NeuronCore\A2A\Model\Artifact;
 use NeuronCore\A2A\Model\Event\TaskArtifactUpdateEvent;
 use NeuronCore\A2A\Model\Message;
+use NeuronCore\A2A\Model\Part\DataPart;
 use NeuronCore\A2A\Model\Part\TextPart;
 use NeuronCore\A2A\Model\TaskStatus;
 use NeuronCore\A2A\Server\TaskUpdater;
@@ -59,10 +60,32 @@ class TaskUpdaterTest extends TestCase
         $task = TaskUpdater::withArtifact($task, $this->artifactEvent('a-3', 'new', append: true));
 
         $this->assertSame([
-            ['artifactId' => 'a-1', 'parts' => [['text' => 'one'], ['text' => 'two']]],
+            ['artifactId' => 'a-1', 'parts' => [['text' => 'onetwo']]],
             ['artifactId' => 'a-2', 'parts' => [['text' => 'replaced']]],
             ['artifactId' => 'a-3', 'parts' => [['text' => 'new']]],
         ], $task->toArray()['artifacts']);
+    }
+
+    public function test_only_text_parts_alike_are_joined_when_appended(): void
+    {
+        $task = TaskUpdater::withArtifact($this->task(TaskState::WORKING), $this->artifactEvent('a-1', 'Rome'));
+        $chunk = new Artifact('a-1', [
+            new TextPart(' is sunny'),
+            new TextPart('{"temp": 20}', 'application/json'),
+            new TextPart(' today', metadata: ['source' => 'weather']),
+            new DataPart(['temp' => 20]),
+            new TextPart('.'),
+        ]);
+
+        $task = TaskUpdater::withArtifact($task, new TaskArtifactUpdateEvent('task-1', 'context-1', $chunk, append: true));
+
+        $this->assertSame([
+            ['text' => 'Rome is sunny'],
+            ['text' => '{"temp": 20}', 'mediaType' => 'application/json'],
+            ['text' => ' today', 'metadata' => ['source' => 'weather']],
+            ['data' => ['temp' => 20]],
+            ['text' => '.'],
+        ], $task->toArray()['artifacts'][0]['parts']);
     }
 
     public function test_the_given_task_never_changes(): void

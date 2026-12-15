@@ -120,7 +120,7 @@ public function handle(RequestContext $context): iterable
 - **`$context->message`** is the message the client sent. **`$context->task`** is its task, with the message already in its history: for a follow-up, the history holds every message of this task so far (not those of earlier tasks with the same `contextId`). If your agent keeps memory per conversation, key it by the caller and the `contextId`: the client chooses the `contextId`.
 - **Finish** in a final state (`COMPLETED`, `FAILED`, `REJECTED`, `CANCELED`), or in a state that waits for the client (`INPUT_REQUIRED`, `AUTH_REQUIRED`). The client then answers with a follow-up message that carries the task's id, and the handler runs again.
 - **Answer without a task**: yield one `$context->reply('text')` and nothing else. Only for a message the client sent without a task id (its task is still `SUBMITTED`); on a follow-up the client gets error -32006.
-- **Stream long text** in chunks of one artifact: `$context->artifact([new TextPart($chunk)], artifactId: $id, append: true, lastChunk: $isLast)`, with the same `$id` each time and `append: false` on the first chunk.
+- **Stream long text** in chunks of one artifact: `$context->artifact([new TextPart($chunk)], artifactId: $id, append: true, lastChunk: $isLast)`, with the same `$id` each time and `append: false` on the first chunk. The stored task joins the chunks' text into one part.
 - **Clean up** in a `finally` block: the server stops reading right after a final state, or as soon as the task was canceled.
 
 The doc block of `MessageHandlerInterface` has the complete rules.

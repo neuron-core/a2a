@@ -8,6 +8,7 @@ use NeuronCore\A2A\Model\Artifact;
 use NeuronCore\A2A\Model\Event\TaskArtifactUpdateEvent;
 use NeuronCore\A2A\Model\Event\TaskStatusUpdateEvent;
 use NeuronCore\A2A\Model\Message;
+use NeuronCore\A2A\Model\Part\TextPart;
 use NeuronCore\A2A\Model\Task;
 use NeuronCore\A2A\Model\TaskStatus;
 
@@ -96,11 +97,28 @@ class TaskUpdater
         return $task;
     }
 
+    /**
+     * Text streamed in chunks is stored as one text part: clients reading the task expect the whole text there.
+     */
     protected static function appended(Artifact $artifact, Artifact $chunk): Artifact
     {
         $artifact = clone $artifact;
-        $artifact->parts = [...$artifact->parts, ...$chunk->parts];
+
+        foreach ($chunk->parts as $part) {
+            $last = \end($artifact->parts);
+
+            if ($last instanceof TextPart && $part instanceof TextPart && static::alike($last, $part)) {
+                $artifact->parts[\array_key_last($artifact->parts)] = new TextPart($last->text . $part->text, $last->mediaType, $last->filename, $last->metadata);
+            } else {
+                $artifact->parts[] = $part;
+            }
+        }
 
         return $artifact;
+    }
+
+    protected static function alike(TextPart $part, TextPart $other): bool
+    {
+        return $part->mediaType === $other->mediaType && $part->filename === $other->filename && $part->metadata === $other->metadata;
     }
 }

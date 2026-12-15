@@ -369,7 +369,7 @@ class A2AServerSendMessageTest extends TestCase
 
         $this->assertCount(3, $repository->saved);
         $this->assertSame(
-            [['text' => 'a'], ['text' => 'b'], ['text' => 'c'], ['text' => 'd']],
+            [['text' => 'abcd']],
             $repository->saved[1]->artifacts[0]->toArray()['parts']
         );
     }
@@ -387,7 +387,7 @@ class A2AServerSendMessageTest extends TestCase
         $server->handleRequest($this->request('SendMessage', $this->sendParams()));
 
         $this->assertCount(3, $repository->saved);
-        $this->assertCount(3, $repository->saved[2]->artifacts[0]->parts);
+        $this->assertSame([['text' => 'abc']], $repository->saved[2]->artifacts[0]->toArray()['parts']);
     }
 
     public function test_an_appended_chunk_is_saved_once_the_save_interval_has_passed(): void
@@ -403,7 +403,7 @@ class A2AServerSendMessageTest extends TestCase
         $server->handleRequest($this->request('SendMessage', $this->sendParams()));
 
         $this->assertCount(3, $repository->saved);
-        $this->assertCount(2, $repository->saved[1]->artifacts[0]->parts);
+        $this->assertSame([['text' => 'ab']], $repository->saved[1]->artifacts[0]->toArray()['parts']);
     }
 
     public function test_a_task_left_running_by_the_handler_is_watched_until_it_settles(): void

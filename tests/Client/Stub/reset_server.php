@@ -9,7 +9,7 @@ declare(strict_types=1);
  * 401 answer, as an agent refusing a request without reading it; any other path, the start of a JSON answer.
  */
 
-$server = \stream_socket_server("tcp://{$argv[1]}");
+$server = \stream_socket_server("tcp://{$_SERVER['argv'][1]}");
 
 while ($connection = \stream_socket_accept($server, -1)) {
     $request = (string) \stream_socket_recvfrom($connection, 1024, \STREAM_PEEK);

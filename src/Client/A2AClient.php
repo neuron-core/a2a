@@ -376,6 +376,10 @@ class A2AClient
      */
     protected function text(string|iterable $body): string
     {
-        return \is_string($body) ? $body : \implode('', \iterator_to_array($body, false));
+        return match (true) {
+            \is_string($body) => $body,
+            \is_array($body) => \implode('', $body),
+            default => \implode('', \iterator_to_array($body, false)),
+        };
     }
 }

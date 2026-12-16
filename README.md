@@ -4,7 +4,7 @@ Expose an AI agent written in PHP to other agents over the [A2A protocol](https:
 
 A2A is how agents talk to each other across applications, companies and vendors. A client agent reads your agent's **card** (what it can do and where to reach it), sends it **messages**, and follows the **tasks** they start, by polling or by streaming. This package implements the server side: the JSON-RPC methods, the task rules, streaming over server-sent events, and the version check. You bring the agent and a place to store tasks.
 
-- Framework-free. Plain PHP 8.2+, and one dependency: `psr/log` (interfaces only).
+- Framework-free. Plain PHP 8.1+, and one dependency: `psr/log` (interfaces only).
 - Tested against the official [A2A TCK](https://github.com/a2aproject/a2a-tck) over JSON-RPC: no failures, and all 66 MUST requirements it runs pass (see [Testing against the TCK](#testing-against-the-tck) for the rest). Known deviations from the spec are listed under [Known limits](#known-limits).
 - Laravel and Symfony apps get a ready-made integration as a skill for AI coding agents (see [Laravel](#laravel) and [Symfony](#symfony)).
 

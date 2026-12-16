@@ -95,7 +95,9 @@ class TaskOperations
         $handler = $this->handler;
 
         if ($handler instanceof CancelableHandlerInterface) {
-            $this->errors->runOrReport(fn (): null => $handler->cancel($task));
+            $this->errors->runOrReport(function () use ($handler, $task): void {
+                $handler->cancel($task);
+            });
         }
     }
 

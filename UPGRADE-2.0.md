@@ -4,7 +4,6 @@ Version 1.x used the A2A 0.3 method names, with its own parameters and task stat
 
 ## Requirements
 
-- PHP 8.2 or newer (1.x needed 8.1).
 - One new dependency: `psr/log`, which only contains interfaces.
 
 ## The protocol

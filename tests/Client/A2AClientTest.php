@@ -298,7 +298,9 @@ class A2AClientTest extends TestCase
      */
     public function test_each_a2a_error_the_agent_answers_is_thrown_as_its_exception(A2AException $error): void
     {
-        $client = $this->client($this->agent(fn (): never => throw new ($error::class)('Raised by the agent.')));
+        $client = $this->client($this->agent(function () use ($error): never {
+            throw new ($error::class)('Raised by the agent.');
+        }));
 
         try {
             $client->sendMessage($this->message());

@@ -701,7 +701,9 @@ class A2AServerSendMessageTest extends TestCase
     public static function earlyFollowUpFailures(): array
     {
         return [
-            'handle() throws' => [fn (): never => throw new \RuntimeException('down'), -32603],
+            'handle() throws' => [function (): never {
+                throw new \RuntimeException('down');
+            }, -32603],
             'the first item throws' => [function (): \Generator {
                 yield from [];
                 throw new \RuntimeException('down');

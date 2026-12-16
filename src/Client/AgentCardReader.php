@@ -63,7 +63,11 @@ class AgentCardReader
      */
     protected function jsonObject(string|iterable $body): array
     {
-        $data = Json::decode(\is_string($body) ? $body : \implode('', \iterator_to_array($body, false)));
+        $data = Json::decode(match (true) {
+            \is_string($body) => $body,
+            \is_array($body) => \implode('', $body),
+            default => \implode('', \iterator_to_array($body, false)),
+        });
 
         if ($data instanceof \stdClass) {
             return [];

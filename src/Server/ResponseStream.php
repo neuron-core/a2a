@@ -65,7 +65,9 @@ class ResponseStream
                 yield $failure;
             }
         } finally {
-            $this->errors->runOrReport(fn (): null => $execution?->finish());
+            $this->errors->runOrReport(function () use ($execution): void {
+                $execution?->finish();
+            });
         }
     }
 

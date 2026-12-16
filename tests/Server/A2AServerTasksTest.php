@@ -220,7 +220,9 @@ class A2AServerTasksTest extends TestCase
     {
         $this->repository->save($this->task(TaskState::WORKING));
         $failure = new \RuntimeException('worker unreachable');
-        $server = new TestA2AServer($this->repository, new CancelableHandler(fn (): never => throw $failure));
+        $server = new TestA2AServer($this->repository, new CancelableHandler(function () use ($failure): never {
+            throw $failure;
+        }));
 
         $task = $this->result($server->handleRequest($this->request('CancelTask', ['id' => 'task-1'])));
 
